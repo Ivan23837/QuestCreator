@@ -16,6 +16,7 @@ public class QuestCreatorScreen extends Screen {
     private EditBox chapterNameField;
     private EditBox searchField;
     private Checkbox dependencyCheckbox;
+    private Checkbox noRepeatCheckbox; // Новая галочка
     
     private int mode = 1;
     private RecipeAnalyzer.AnalysisResult lastAnalysis;
@@ -44,17 +45,24 @@ public class QuestCreatorScreen extends Screen {
         addRenderableWidget(Button.builder(Component.literal(getModeName()), b -> {
             mode = (mode % 3) + 1;
             b.setMessage(Component.literal(getModeName()));
-            updateDependencyCheckboxState();
+            updateCheckboxStates();
         }).pos(buttonX, currentY).width(buttonWidth).build());
         
         currentY += 35;
 
-        // Инициализируем чекбокс для первого режима
         dependencyCheckbox = Checkbox.builder(Component.literal("Зависимости (Дерево)"), this.font)
                 .pos(buttonX, currentY)
                 .selected(false)
                 .build();
         addRenderableWidget(dependencyCheckbox);
+        
+        currentY += 25;
+
+        noRepeatCheckbox = Checkbox.builder(Component.literal("Без повторений"), this.font)
+                .pos(buttonX, currentY)
+                .selected(true)
+                .build();
+        addRenderableWidget(noRepeatCheckbox);
         
         currentY += 30;
 
@@ -81,8 +89,7 @@ public class QuestCreatorScreen extends Screen {
         modList.setPosition(rightPanelX + 10, panelTop + 35);
         addRenderableWidget(modList);
 
-        // Обновляем состояние чекбокса под текущий режим
-        updateDependencyCheckboxState();
+        updateCheckboxStates();
     }
 
     private String getModeName() {
@@ -94,26 +101,21 @@ public class QuestCreatorScreen extends Screen {
         };
     }
 
-    private void updateDependencyCheckboxState() {
-        // В режиме дерева (3) зависимости обязательны
-        boolean shouldBeSelected = (mode == 3);
-        boolean shouldBeActive = (mode != 3);
+    private void updateCheckboxStates() {
+        boolean isTree = (mode == 3);
 
-        // Проверяем, нужно ли обновлять виджет
-        if (dependencyCheckbox.selected() != shouldBeSelected || dependencyCheckbox.active != shouldBeActive) {
+        // Обновляем чекбокс зависимостей
+        if (dependencyCheckbox.selected() != isTree) {
             int cbX = dependencyCheckbox.getX();
             int cbY = dependencyCheckbox.getY();
-            
             removeWidget(dependencyCheckbox);
-            
             dependencyCheckbox = Checkbox.builder(Component.literal("Зависимости (Дерево)"), this.font)
-                    .pos(cbX, cbY)
-                    .selected(shouldBeSelected)
-                    .build();
-                    
-            dependencyCheckbox.active = shouldBeActive;
+                    .pos(cbX, cbY).selected(isTree).build();
+            dependencyCheckbox.active = !isTree;
             addRenderableWidget(dependencyCheckbox);
         }
+        
+        // Чекбокс "Без повторений" не зависит от режима, его можно менять всегда
     }
 
     private void createQuests() {
@@ -133,7 +135,7 @@ public class QuestCreatorScreen extends Screen {
             lastAnalysis = RecipeAnalyzer.analyze(selected);
             
             if (!lastAnalysis.missingMods.isEmpty() && mode == 3) {
-                StringBuilder warn = new StringBuilder("Внимание! Есть крафты из невыбранных модов (они станут корнями):\n");
+                StringBuilder warn = new StringBuilder("Внимание! Есть крафты из невыбранных модов:\n");
                 int count = 0;
                 for (var e : lastAnalysis.missingMods.entrySet()) {
                     if (count++ > 3) { warn.append("... и другие.\n"); break; }
@@ -142,7 +144,8 @@ public class QuestCreatorScreen extends Screen {
                 System.out.println(warn.toString());
             }
 
-            QuestGenerator.generate(chapterName, selected, mode, dependencyCheckbox.selected(), lastAnalysis);
+            QuestGenerator.generate(chapterName, selected, mode, 
+                    dependencyCheckbox.selected(), noRepeatCheckbox.selected(), lastAnalysis);
 
             if (this.minecraft != null && this.minecraft.player != null) {
                 this.minecraft.player.connection.sendCommand("ftbquests reload");
@@ -170,18 +173,15 @@ public class QuestCreatorScreen extends Screen {
         int panelTop = 30;
         int panelBottom = this.height - 10;
 
-        // Панели
         gg.fill(5, panelTop, leftPanelWidth, panelBottom, 0xC0000000);
         gg.fill(rightPanelX, panelTop, this.width - 5, panelBottom, 0xC0000000);
 
-        // Заголовки
         gg.drawString(this.font, "§lНастройки", 15, panelTop + 5, 0xFFFFFF, false);
         gg.drawString(this.font, "§lСписок модов", rightPanelX + 10, panelTop + 5, 0xFFFFFF, false);
         gg.drawString(this.font, "Название главы:", 15, chapterNameField.getY() - 10, 0xAAAAAA, false);
 
         super.render(gg, mouseX, mouseY, partialTick);
 
-        // Статус
         if (!statusMessage.isEmpty()) {
             int color = isError ? 0xFF5555 : 0x55FF55;
             String[] lines = statusMessage.split("\n");

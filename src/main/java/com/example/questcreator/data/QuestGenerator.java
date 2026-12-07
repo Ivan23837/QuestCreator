@@ -11,31 +11,11 @@ import java.util.*;
 public class QuestGenerator {
 
     public static void generate(String chapterName, Set<String> selectedMods, int mode,
-                                boolean dependencies, RecipeAnalyzer.AnalysisResult analysis) {
+                                boolean dependencies, boolean noRepeat, RecipeAnalyzer.AnalysisResult analysis) {
         List<QuestEntry> quests = new ArrayList<>();
-        boolean doPyramid = (mode == 3);
+        Map<Item, QuestEntry> itemToQuest = new HashMap<>();
 
-        // ---------- Предметы (режимы 1, 3) ----------
-        if (mode != 2) {
-            if (doPyramid) {
-                for (Item root : analysis.roots) {
-                    addItemQuest(root, null, quests, true, analysis, new HashSet<>(), 0);
-                }
-                Set<Item> covered = new HashSet<>();
-                for (QuestEntry q : quests) if (q.item != null) covered.add(q.item);
-                for (Item item : analysis.allItems) {
-                    if (!covered.contains(item)) {
-                        addItemQuest(item, null, quests, true, analysis, new HashSet<>(), 0);
-                    }
-                }
-            } else {
-                for (Item item : analysis.allItems) {
-                    addItemQuest(item, null, quests, false, analysis, new HashSet<>(), 0);
-                }
-            }
-        }
-
-        // ---------- Мобы (режимы 2, 3) ----------
+        // 1. Мобы (Режимы 2 и 3)
         if (mode >= 2) {
             for (ResourceLocation entityId : BuiltInRegistries.ENTITY_TYPE.keySet()) {
                 if (entityId.getNamespace().equals("minecraft")) continue;
@@ -44,7 +24,91 @@ public class QuestGenerator {
             }
         }
 
-        // ---------- Запись SNBT ----------
+        // 2. Предметы (Режимы 1 и 3)
+        if (mode != 2) {
+            if (mode == 3) {
+                Set<Item> processed = new HashSet<>();
+                
+                // Сначала идем от корней (предметов, которые не крафтятся)
+                for (Item root : analysis.roots) {
+                    buildTree(root, null, quests, noRepeat, analysis, itemToQuest, new HashSet<>(), 0, processed);
+                }
+                
+                // Затем обрабатываем "сирот" (циклы или предметы без корней)
+                for (Item item : analysis.allItems) {
+                    if (!processed.contains(item)) {
+                        buildTree(item, null, quests, noRepeat, analysis, itemToQuest, new HashSet<>(), 0, processed);
+                    }
+                }
+            } else {
+                // Режим 1: Плоский список
+                for (Item item : analysis.allItems) {
+                    addFlatItemQuest(item, quests);
+                }
+            }
+        }
+
+        // 3. Запись в SNBT
+        writeSnbt(chapterName, quests);
+    }
+
+    private static void buildTree(Item item, QuestEntry parent, List<QuestEntry> quests,
+                                  boolean noRepeat, RecipeAnalyzer.AnalysisResult analysis,
+                                  Map<Item, QuestEntry> itemToQuest, Set<Item> path, int depth, Set<Item> processed) {
+        // Защита от бесконечных циклов (A -> B -> A)
+        if (path.contains(item)) return;
+
+        QuestEntry current;
+        // Если "Без повторений" включено и квест уже есть — берем его
+        if (noRepeat && itemToQuest.containsKey(item)) {
+            current = itemToQuest.get(item);
+        } else {
+            current = new QuestEntry();
+            current.type = "item";
+            current.target = BuiltInRegistries.ITEM.getKey(item).toString();
+            current.item = item;
+            current.x = quests.size() * 2.0;
+            current.y = depth * -3.0; // Отрицательный Y, чтобы дерево росло вниз
+            
+            quests.add(current);
+            if (noRepeat) itemToQuest.put(item, current);
+        }
+
+        processed.add(item);
+
+        // Добавляем зависимость от родителя, если её еще нет
+        if (parent != null && !current.dependencies.contains(parent.id)) {
+            current.dependencies.add(parent.id);
+        }
+
+        // Рекурсивно идем к детям
+        path.add(item);
+        for (Item child : analysis.children.getOrDefault(item, Collections.emptyList())) {
+            buildTree(child, current, quests, noRepeat, analysis, itemToQuest, path, depth + 1, processed);
+        }
+        path.remove(item);
+    }
+
+    private static void addFlatItemQuest(Item item, List<QuestEntry> quests) {
+        QuestEntry q = new QuestEntry();
+        q.type = "item";
+        q.target = BuiltInRegistries.ITEM.getKey(item).toString();
+        q.item = item;
+        q.x = quests.size() * 2.0;
+        q.y = 0;
+        quests.add(q);
+    }
+
+    private static void addKillQuest(String entityId, List<QuestEntry> quests) {
+        QuestEntry q = new QuestEntry();
+        q.type = "kill";
+        q.target = entityId;
+        q.x = quests.size() * 2.0;
+        q.y = 5.0; // Мобы над деревьями
+        quests.add(q);
+    }
+
+    private static void writeSnbt(String chapterName, List<QuestEntry> quests) {
         String safeName = chapterName.replaceAll("[^a-zA-Z0-9_.-]", "_");
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
@@ -99,41 +163,5 @@ public class QuestGenerator {
 
     private static String shortId() {
         return UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-    }
-
-    private static void addItemQuest(Item item, QuestEntry parent, List<QuestEntry> quests,
-                                     boolean withDeps, RecipeAnalyzer.AnalysisResult analysis,
-                                     Set<Item> visited, int depth) {
-        if (!visited.add(item)) return;
-
-        QuestEntry q = new QuestEntry();
-        q.type = "item";
-        q.target = BuiltInRegistries.ITEM.getKey(item).toString();
-        q.item = item;
-        
-        if (withDeps && parent != null) {
-            q.dependencies.add(parent.id);
-        }
-        
-        // Координаты для красивого дерева:
-        // X = порядковый номер * 2.0 (чтобы не накладывались друг на друга)
-        // Y = глубина * -2.0 (чтобы дерево росло вниз)
-        q.x = quests.size() * 2.0;
-        q.y = depth * -2.0;
-        
-        quests.add(q);
-
-        for (Item child : analysis.children.getOrDefault(item, Collections.emptyList())) {
-            addItemQuest(child, q, quests, withDeps, analysis, visited, depth + 1);
-        }
-    }
-
-    private static void addKillQuest(String entityId, List<QuestEntry> quests) {
-        QuestEntry q = new QuestEntry();
-        q.type = "kill";
-        q.target = entityId;
-        q.x = quests.size() * 2.0;
-        q.y = 5.0; // Мобы будут располагаться отдельным рядом ниже/выше
-        quests.add(q);
     }
 }
