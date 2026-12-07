@@ -29,15 +29,15 @@ public class QuestGenerator {
             if (mode == 3) {
                 Set<Item> processed = new HashSet<>();
                 
-                // Сначала идем от корней (предметов, которые не крафтятся)
+                // Сначала идем от корней
                 for (Item root : analysis.roots) {
-                    buildTree(root, null, quests, noRepeat, analysis, itemToQuest, new HashSet<>(), 0, processed);
+                    buildTree(root, null, quests, dependencies, noRepeat, analysis, itemToQuest, new HashSet<>(), 0, processed);
                 }
                 
                 // Затем обрабатываем "сирот" (циклы или предметы без корней)
                 for (Item item : analysis.allItems) {
                     if (!processed.contains(item)) {
-                        buildTree(item, null, quests, noRepeat, analysis, itemToQuest, new HashSet<>(), 0, processed);
+                        buildTree(item, null, quests, dependencies, noRepeat, analysis, itemToQuest, new HashSet<>(), 0, processed);
                     }
                 }
             } else {
@@ -48,12 +48,11 @@ public class QuestGenerator {
             }
         }
 
-        // 3. Запись в SNBT
         writeSnbt(chapterName, quests);
     }
 
     private static void buildTree(Item item, QuestEntry parent, List<QuestEntry> quests,
-                                  boolean noRepeat, RecipeAnalyzer.AnalysisResult analysis,
+                                  boolean dependencies, boolean noRepeat, RecipeAnalyzer.AnalysisResult analysis,
                                   Map<Item, QuestEntry> itemToQuest, Set<Item> path, int depth, Set<Item> processed) {
         // Защита от бесконечных циклов (A -> B -> A)
         if (path.contains(item)) return;
@@ -76,15 +75,15 @@ public class QuestGenerator {
 
         processed.add(item);
 
-        // Добавляем зависимость от родителя, если её еще нет
-        if (parent != null && !current.dependencies.contains(parent.id)) {
+        // Добавляем зависимость от родителя, если её еще нет и галочка включена
+        if (dependencies && parent != null && !current.dependencies.contains(parent.id)) {
             current.dependencies.add(parent.id);
         }
 
         // Рекурсивно идем к детям
         path.add(item);
         for (Item child : analysis.children.getOrDefault(item, Collections.emptyList())) {
-            buildTree(child, current, quests, noRepeat, analysis, itemToQuest, path, depth + 1, processed);
+            buildTree(child, current, quests, dependencies, noRepeat, analysis, itemToQuest, path, depth + 1, processed);
         }
         path.remove(item);
     }
@@ -104,7 +103,7 @@ public class QuestGenerator {
         q.type = "kill";
         q.target = entityId;
         q.x = quests.size() * 2.0;
-        q.y = 5.0; // Мобы над деревьями
+        q.y = 5.0; 
         quests.add(q);
     }
 

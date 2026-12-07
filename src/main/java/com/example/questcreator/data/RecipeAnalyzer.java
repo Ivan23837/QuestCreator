@@ -12,6 +12,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -32,9 +33,17 @@ public class RecipeAnalyzer {
         AnalysisResult res = new AnalysisResult();
         var mc = Minecraft.getInstance();
         var level = mc.level;
-        if (level == null || mc.getConnection() == null) return res;
+        if (level == null) return res;
 
-        var recipeManager = mc.getConnection().getRecipeManager();
+        // ИСПОЛЬЗУЕМ СЕРВЕРНЫЙ МЕНЕДЖЕР РЕЦЕПТОВ (Он знает ВСЕ рецепты модов)
+        RecipeManager recipeManager = null;
+        if (mc.getSingleplayerServer() != null) {
+            recipeManager = mc.getSingleplayerServer().getRecipeManager();
+        } else if (mc.getConnection() != null) {
+            recipeManager = mc.getConnection().getRecipeManager();
+        }
+        if (recipeManager == null) return res;
+
         Map<Item, Set<Item>> ingredientToResults = new HashMap<>();
         Map<Item, Set<Item>> resultToIngredients = new HashMap<>();
 
@@ -46,7 +55,7 @@ public class RecipeAnalyzer {
             }
         }
 
-        // 2. АНАЛИЗ РЕЦЕПТОВ
+        // 2. АНАЛИЗ РЕЦЕПТОВ (Крафт, плавка, наковальня и т.д.)
         for (RecipeHolder<?> holder : recipeManager.getRecipes()) {
             Recipe<?> recipe = holder.value();
             ItemStack resultStack = recipe.getResultItem(level.registryAccess());
@@ -75,7 +84,7 @@ public class RecipeAnalyzer {
             }
         }
 
-        // 3. АНАЛИЗ ДРОПА С МОБОВ (Loot Tables)
+        // 3. АНАЛИЗ ДРОПА С МОБОВ
         if (level.getServer() != null) {
             ServerLevel serverLevel = level.getServer().overworld();
             for (EntityType<?> entityType : BuiltInRegistries.ENTITY_TYPE) {
@@ -106,9 +115,7 @@ public class RecipeAnalyzer {
                     if (!modDrops.isEmpty()) {
                         res.entityDrops.put(entityType, modDrops);
                     }
-                } catch (Exception e) {
-                    // Игнорируем ошибки для мобов без таблиц
-                }
+                } catch (Exception ignored) {}
             }
         }
 
