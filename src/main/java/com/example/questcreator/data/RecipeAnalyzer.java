@@ -9,10 +9,7 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.item.crafting.Recipe;
-import net.minecraft.world.item.crafting.RecipeHolder;
-import net.minecraft.world.item.crafting.RecipeManager;
+import net.minecraft.world.item.crafting.*;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -24,6 +21,7 @@ public class RecipeAnalyzer {
     public static class AnalysisResult {
         public List<Item> roots = new ArrayList<>();
         public Map<Item, List<Item>> children = new HashMap<>();
+        public Map<Item, List<Item>> parents = new HashMap<>(); // НОВОЕ: Все родители для каждого предмета
         public Set<Item> allItems = new HashSet<>();
         public Map<String, List<String>> missingMods = new HashMap<>();
         public Map<EntityType<?>, Set<Item>> entityDrops = new HashMap<>();
@@ -35,7 +33,6 @@ public class RecipeAnalyzer {
         var level = mc.level;
         if (level == null) return res;
 
-        // ИСПОЛЬЗУЕМ СЕРВЕРНЫЙ МЕНЕДЖЕР РЕЦЕПТОВ (Он знает ВСЕ рецепты модов)
         RecipeManager recipeManager = null;
         if (mc.getSingleplayerServer() != null) {
             recipeManager = mc.getSingleplayerServer().getRecipeManager();
@@ -47,7 +44,7 @@ public class RecipeAnalyzer {
         Map<Item, Set<Item>> ingredientToResults = new HashMap<>();
         Map<Item, Set<Item>> resultToIngredients = new HashMap<>();
 
-        // 1. СБОР ВСЕХ ПРЕДМЕТОВ ВЫБРАННЫХ МОДОВ
+        // 1. СБОР ВСЕХ ПРЕДМЕТОВ
         for (Map.Entry<ResourceKey<Item>, Item> entry : BuiltInRegistries.ITEM.entrySet()) {
             String modId = entry.getKey().location().getNamespace();
             if (!modId.equals("minecraft") && selectedMods.contains(modId)) {
@@ -55,7 +52,7 @@ public class RecipeAnalyzer {
             }
         }
 
-        // 2. АНАЛИЗ РЕЦЕПТОВ (Крафт, плавка, наковальня и т.д.)
+        // 2. АНАЛИЗ РЕЦЕПТОВ
         for (RecipeHolder<?> holder : recipeManager.getRecipes()) {
             Recipe<?> recipe = holder.value();
             ItemStack resultStack = recipe.getResultItem(level.registryAccess());
@@ -64,7 +61,34 @@ public class RecipeAnalyzer {
             Item result = resultStack.getItem();
             if (!res.allItems.contains(result)) continue;
 
-            for (Ingredient ing : recipe.getIngredients()) {
+            List<Ingredient> ingredients = new ArrayList<>(recipe.getIngredients());
+            
+            if (recipe instanceof SmithingTransformRecipe smithing) {
+                try {
+                    // Получаем приватные поля через рефлексию
+                    java.lang.reflect.Field templateField = SmithingTransformRecipe.class.getDeclaredField("template");
+                    java.lang.reflect.Field baseField = SmithingTransformRecipe.class.getDeclaredField("base");
+                    java.lang.reflect.Field additionField = SmithingTransformRecipe.class.getDeclaredField("addition");
+                    
+                    templateField.setAccessible(true);
+                    baseField.setAccessible(true);
+                    additionField.setAccessible(true);
+                    
+                    Ingredient template = (Ingredient) templateField.get(smithing);
+                    Ingredient base = (Ingredient) baseField.get(smithing);
+                    Ingredient addition = (Ingredient) additionField.get(smithing);
+                    
+                    if (template != null && !template.isEmpty()) ingredients.add(template);
+                    if (base != null && !base.isEmpty()) ingredients.add(base);
+                    if (addition != null && !addition.isEmpty()) ingredients.add(addition);
+                    
+                } catch (Exception e) {
+                    // Если рефлексия не сработала (например, из-за модульной системы), просто пропускаем
+                    System.err.println("Failed to access smithing fields via reflection: " + e.getMessage());
+                }
+            }
+
+            for (Ingredient ing : ingredients) {
                 if (ing.isEmpty()) continue;
 
                 for (ItemStack stack : ing.getItems()) {
@@ -84,7 +108,7 @@ public class RecipeAnalyzer {
             }
         }
 
-        // 3. АНАЛИЗ ДРОПА С МОБОВ
+        // 3. АНАЛИЗ ДРОПА
         if (level.getServer() != null) {
             ServerLevel serverLevel = level.getServer().overworld();
             for (EntityType<?> entityType : BuiltInRegistries.ENTITY_TYPE) {
@@ -94,7 +118,6 @@ public class RecipeAnalyzer {
                 try {
                     ResourceKey<LootTable> lootTableKey = entityType.getDefaultLootTable();
                     if (lootTableKey == null) continue;
-
                     LootTable lootTable = serverLevel.getServer().reloadableRegistries().getLootTable(lootTableKey);
                     if (lootTable == LootTable.EMPTY) continue;
 
@@ -104,17 +127,11 @@ public class RecipeAnalyzer {
                             .create(LootContextParamSets.ENTITY);
 
                     List<ItemStack> drops = lootTable.getRandomItems(params, RandomSource.create());
-                    
                     Set<Item> modDrops = new HashSet<>();
                     for (ItemStack drop : drops) {
-                        if (res.allItems.contains(drop.getItem())) {
-                            modDrops.add(drop.getItem());
-                        }
+                        if (res.allItems.contains(drop.getItem())) modDrops.add(drop.getItem());
                     }
-
-                    if (!modDrops.isEmpty()) {
-                        res.entityDrops.put(entityType, modDrops);
-                    }
+                    if (!modDrops.isEmpty()) res.entityDrops.put(entityType, modDrops);
                 } catch (Exception ignored) {}
             }
         }
@@ -135,15 +152,16 @@ public class RecipeAnalyzer {
                         break;
                     }
                 }
-                if (allOutside && !isDropped) {
-                    res.roots.add(item);
-                }
+                if (allOutside && !isDropped) res.roots.add(item);
             }
         }
 
-        // 5. СБОР ДЕТЕЙ
+        // 5. СБОР СВЯЗЕЙ
         for (Map.Entry<Item, Set<Item>> e : ingredientToResults.entrySet()) {
             res.children.put(e.getKey(), new ArrayList<>(e.getValue()));
+        }
+        for (Map.Entry<Item, Set<Item>> e : resultToIngredients.entrySet()) {
+            res.parents.put(e.getKey(), new ArrayList<>(e.getValue()));
         }
 
         return res;

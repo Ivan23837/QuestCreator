@@ -15,35 +15,60 @@ public class QuestGenerator {
         List<QuestEntry> quests = new ArrayList<>();
         Map<Item, QuestEntry> itemToQuest = new HashMap<>();
 
-        // 1. Мобы (Режимы 2 и 3)
+        // 1. Мобы
         if (mode >= 2) {
             for (ResourceLocation entityId : BuiltInRegistries.ENTITY_TYPE.keySet()) {
                 if (entityId.getNamespace().equals("minecraft")) continue;
                 if (!selectedMods.contains(entityId.getNamespace())) continue;
-                addKillQuest(entityId.toString(), quests);
+                QuestEntry q = new QuestEntry();
+                q.type = "kill";
+                q.target = entityId.toString();
+                quests.add(q);
             }
         }
 
-        // 2. Предметы (Режимы 1 и 3)
+        // 2. Предметы
         if (mode != 2) {
             if (mode == 3) {
-                Set<Item> processed = new HashSet<>();
-                
-                // Сначала идем от корней
-                for (Item root : analysis.roots) {
-                    buildTree(root, null, quests, dependencies, noRepeat, analysis, itemToQuest, new HashSet<>(), 0, processed);
-                }
-                
-                // Затем обрабатываем "сирот" (циклы или предметы без корней)
+                // Создаем квест для каждого уникального предмета
                 for (Item item : analysis.allItems) {
-                    if (!processed.contains(item)) {
-                        buildTree(item, null, quests, dependencies, noRepeat, analysis, itemToQuest, new HashSet<>(), 0, processed);
+                    QuestEntry q = new QuestEntry();
+                    q.type = "item";
+                    q.target = BuiltInRegistries.ITEM.getKey(item).toString();
+                    q.item = item;
+                    quests.add(q);
+                    itemToQuest.put(item, q);
+                }
+
+                // Жестко прописываем ВСЕ зависимости
+                if (dependencies) {
+                    for (Item item : analysis.allItems) {
+                        QuestEntry q = itemToQuest.get(item);
+                        List<Item> parents = analysis.parents.get(item);
+                        if (parents != null) {
+                            for (Item parent : parents) {
+                                QuestEntry p = itemToQuest.get(parent);
+                                if (p != null) {
+                                    q.dependencies.add(p.id);
+                                }
+                            }
+                        }
                     }
                 }
+                
+                layoutWeb(quests, analysis);
             } else {
                 // Режим 1: Плоский список
+                int i = 0;
                 for (Item item : analysis.allItems) {
-                    addFlatItemQuest(item, quests);
+                    QuestEntry q = new QuestEntry();
+                    q.type = "item";
+                    q.target = BuiltInRegistries.ITEM.getKey(item).toString();
+                    q.item = item;
+                    q.x = (i % 10) * 3.0;
+                    q.y = (i / 10) * -3.0;
+                    quests.add(q);
+                    i++;
                 }
             }
         }
@@ -51,60 +76,150 @@ public class QuestGenerator {
         writeSnbt(chapterName, quests);
     }
 
-    private static void buildTree(Item item, QuestEntry parent, List<QuestEntry> quests,
-                                  boolean dependencies, boolean noRepeat, RecipeAnalyzer.AnalysisResult analysis,
-                                  Map<Item, QuestEntry> itemToQuest, Set<Item> path, int depth, Set<Item> processed) {
-        // Защита от бесконечных циклов (A -> B -> A)
-        if (path.contains(item)) return;
+    // --- ПАУТИННАЯ РАСКЛАДКА ---
+    private static void layoutWeb(List<QuestEntry> quests, RecipeAnalyzer.AnalysisResult analysis) {
+        Map<Item, QuestEntry> itemToQuest = new HashMap<>();
+        for (QuestEntry q : quests) if (q.item != null) itemToQuest.put(q.item, q);
 
-        QuestEntry current;
-        // Если "Без повторений" включено и квест уже есть — берем его
-        if (noRepeat && itemToQuest.containsKey(item)) {
-            current = itemToQuest.get(item);
-        } else {
-            current = new QuestEntry();
-            current.type = "item";
-            current.target = BuiltInRegistries.ITEM.getKey(item).toString();
-            current.item = item;
-            current.x = quests.size() * 2.0;
-            current.y = depth * -3.0; // Отрицательный Y, чтобы дерево росло вниз
-            
-            quests.add(current);
-            if (noRepeat) itemToQuest.put(item, current);
+        // Группируем в независимые "паутины" (компоненты связности)
+        List<Set<Item>> components = new ArrayList<>();
+        Set<Item> visited = new HashSet<>();
+        for (Item item : analysis.allItems) {
+            if (visited.contains(item)) continue;
+            Set<Item> comp = new HashSet<>();
+            Queue<Item> q = new LinkedList<>();
+            q.add(item); visited.add(item); comp.add(item);
+            while (!q.isEmpty()) {
+                Item curr = q.poll();
+                for (Item child : analysis.children.getOrDefault(curr, List.of())) {
+                    if (visited.add(child)) { q.add(child); comp.add(child); }
+                }
+                for (Item parent : analysis.parents.getOrDefault(curr, List.of())) {
+                    if (visited.add(parent)) { q.add(parent); comp.add(parent); }
+                }
+            }
+            components.add(comp);
         }
 
-        processed.add(item);
+        double globalOffsetX = 0;
+        int[][] dirs = { {1, 0}, {1, 1}, {1, -1}, {0, 1}, {0, -1}, {-1, 0}, {-1, 1}, {-1, -1} };
+        int[] opposite = {5, 7, 6, 4, 3, 0, 2, 1};
+        double spacing = 4.0; // Увеличено, чтобы не было наложений
 
-        // Добавляем зависимость от родителя, если её еще нет и галочка включена
-        if (dependencies && parent != null && !current.dependencies.contains(parent.id)) {
-            current.dependencies.add(parent.id);
+        for (Set<Item> comp : components) {
+            // Находим корни компоненты (предметы без родителей внутри этой компоненты)
+            List<Item> roots = new ArrayList<>();
+            for (Item item : comp) {
+                List<Item> parents = analysis.parents.get(item);
+                boolean hasParentInComp = false;
+                if (parents != null) {
+                    for (Item p : parents) if (comp.contains(p)) hasParentInComp = true;
+                }
+                if (!hasParentInComp) roots.add(item);
+            }
+            if (roots.isEmpty()) roots.add(comp.iterator().next());
+            roots.sort(Comparator.comparing(i -> BuiltInRegistries.ITEM.getKey(i).toString()));
+
+            // Локальная сетка занятости для этой паутины
+            Set<String> occupied = new HashSet<>();
+            Map<Item, int[]> positions = new HashMap<>();
+
+            for (Item root : roots) {
+                if (positions.containsKey(root)) continue;
+                positions.put(root, new int[]{0, 0});
+                occupied.add("0,0");
+
+                Queue<Object[]> queue = new LinkedList<>();
+                queue.add(new Object[]{root, 0, 0, -1}); // item, x, y, prevDir
+
+                while (!queue.isEmpty()) {
+                    Object[] data = queue.poll();
+                    Item curr = (Item) data[0];
+                    int cx = (int) data[1];
+                    int cy = (int) data[2];
+                    int prevDir = (int) data[3];
+
+                    List<Item> children = new ArrayList<>(analysis.children.getOrDefault(curr, List.of()));
+                    children.sort(Comparator.comparing(i -> BuiltInRegistries.ITEM.getKey(i).toString()));
+
+                    int dirStart = 0;
+                    for (Item child : children) {
+                        if (!itemToQuest.containsKey(child) || positions.containsKey(child)) continue;
+
+                        boolean placed = false;
+                        for (int i = 0; i < 8; i++) {
+                            int d = (dirStart + i) % 8;
+                            // Запрет идти назад
+                            if (prevDir != -1 && d == opposite[prevDir]) continue;
+
+                            int nx = cx + dirs[d][0];
+                            int ny = cy + dirs[d][1];
+                            int attempt = 1;
+                            while (occupied.contains(nx + "," + ny) && attempt < 15) {
+                                nx = cx + dirs[d][0] * (attempt + 1);
+                                ny = cy + dirs[d][1] * (attempt + 1);
+                                attempt++;
+                            }
+
+                            if (!occupied.contains(nx + "," + ny)) {
+                                positions.put(child, new int[]{nx, ny});
+                                occupied.add(nx + "," + ny);
+                                queue.add(new Object[]{child, nx, ny, d});
+                                dirStart = (d + 1) % 8;
+                                placed = true;
+                                break;
+                            }
+                        }
+                        if (!placed) {
+                            // Если совсем нет места, ставим далеко вправо
+                            int nx = cx + 10; int ny = cy;
+                            while (occupied.contains(nx + "," + ny)) nx++;
+                            positions.put(child, new int[]{nx, ny});
+                            occupied.add(nx + "," + ny);
+                            queue.add(new Object[]{child, nx, ny, -1});
+                        }
+                    }
+                }
+            }
+
+            // Применяем координаты и сдвигаем компоненту вправо
+            double minX = Double.MAX_VALUE;
+            double maxX = -Double.MAX_VALUE;
+            for (Item item : comp) {
+                int[] pos = positions.get(item);
+                if (pos != null) {
+                    minX = Math.min(minX, pos[0]);
+                    maxX = Math.max(maxX, pos[0]);
+                }
+            }
+            if (minX == Double.MAX_VALUE) { minX = 0; maxX = 0; }
+
+            for (Item item : comp) {
+                QuestEntry q = itemToQuest.get(item);
+                if (q != null) {
+                    int[] pos = positions.get(item);
+                    if (pos != null) {
+                        q.x = (pos[0] - minX + globalOffsetX) * spacing;
+                        q.y = pos[1] * spacing;
+                    } else {
+                        q.x = globalOffsetX * spacing;
+                        q.y = 0;
+                    }
+                }
+            }
+            globalOffsetX += (maxX - minX) + 5; // Отступ между разными паутинами
         }
 
-        // Рекурсивно идем к детям
-        path.add(item);
-        for (Item child : analysis.children.getOrDefault(item, Collections.emptyList())) {
-            buildTree(child, current, quests, dependencies, noRepeat, analysis, itemToQuest, path, depth + 1, processed);
+        // Мобы в самом низу
+        double killY = -20.0;
+        int killCount = 0;
+        for (QuestEntry q : quests) {
+            if (q.item == null) {
+                q.x = killCount * 3.0;
+                q.y = killY;
+                killCount++;
+            }
         }
-        path.remove(item);
-    }
-
-    private static void addFlatItemQuest(Item item, List<QuestEntry> quests) {
-        QuestEntry q = new QuestEntry();
-        q.type = "item";
-        q.target = BuiltInRegistries.ITEM.getKey(item).toString();
-        q.item = item;
-        q.x = quests.size() * 2.0;
-        q.y = 0;
-        quests.add(q);
-    }
-
-    private static void addKillQuest(String entityId, List<QuestEntry> quests) {
-        QuestEntry q = new QuestEntry();
-        q.type = "kill";
-        q.target = entityId;
-        q.x = quests.size() * 2.0;
-        q.y = 5.0; 
-        quests.add(q);
     }
 
     private static void writeSnbt(String chapterName, List<QuestEntry> quests) {
