@@ -3,9 +3,9 @@ package com.example.questcreator.command;
 import com.example.questcreator.client.QuestCreatorScreen;
 import com.mojang.brigadier.Command;
 import net.minecraft.client.Minecraft;
+import net.minecraft.commands.Commands;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
-import net.minecraft.commands.Commands;
 
 public class QuestCreatorCommand {
     @SubscribeEvent

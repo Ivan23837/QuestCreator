@@ -40,13 +40,9 @@ public class ModListWidget extends ObjectSelectionList<ModListWidget.ModEntry> {
         
         for (IModInfo mod : ModList.get().getMods()) {
             String id = mod.getModId();
-            // Пропускаем стандартные моды
             if (id.equals("minecraft") || id.equals("neoforge")) continue;
-            
-            // Проверка на дубликаты (Jar-in-Jar)
             if (mods.stream().anyMatch(m -> m.getModId().equals(id))) continue;
             
-            // Фильтрация по поиску
             if (!filter.isEmpty()) {
                 String name = mod.getDisplayName() == null ? "" : mod.getDisplayName().toLowerCase();
                 if (!id.toLowerCase().contains(filter) && !name.contains(filter)) continue;
@@ -54,7 +50,6 @@ public class ModListWidget extends ObjectSelectionList<ModListWidget.ModEntry> {
             mods.add(mod);
         }
         
-        // Сортировка по отображаемому имени (A -> Z)
         mods.sort(Comparator.comparing((IModInfo m) -> m.getDisplayName().toLowerCase()));
         
         for (IModInfo mod : mods) {
@@ -71,7 +66,6 @@ public class ModListWidget extends ObjectSelectionList<ModListWidget.ModEntry> {
 
         public ModEntry(IModInfo mod) {
             this.modId = mod.getModId();
-            // getDisplayName() в NeoForge 1.21.1 возвращает String, поэтому .getString() не нужен
             this.displayName = mod.getDisplayName() == null ? mod.getModId() : mod.getDisplayName();
             this.logo = ModLogoCache.getLogo(modId);
             this.selected = selectedMods.contains(modId);
@@ -84,24 +78,25 @@ public class ModListWidget extends ObjectSelectionList<ModListWidget.ModEntry> {
             int x = left + 2;
             int y = top + 2;
 
-            // 1. Чекбокс
-            gg.drawString(mc.font, selected ? "[x]" : "[ ]", x, y + 3, 0xFFFFFF, false);
+            // Отрисовка фона при наведении
+            if (hovering) {
+                gg.fill(left, top, left + width, top + height, 0x33FFFFFF);
+            }
 
-            // 2. Логотип (16x16) или серый плейсхолдер
+            gg.drawString(mc.font, selected ? "§a[x]" : "§7[ ]", x, y + 3, 0xFFFFFF, false);
+
             if (logo != null) {
                 gg.blit(logo, x + 16, y, 0, 0, 16, 16, 16, 16);
             } else {
                 gg.fill(x + 16, y, x + 32, y + 16, 0xFF444444);
             }
 
-            // 3. Название мода и его ID
             gg.drawString(mc.font, displayName, x + 36, y + 2, 0xFFFFFF, false);
-            gg.drawString(mc.font, modId, x + 36, y + 11, 0xAAAAAA, false);
+            gg.drawString(mc.font, "§8" + modId, x + 36, y + 11, 0xAAAAAA, false);
         }
 
         @Override
         public boolean mouseClicked(double mouseX, double mouseY, int button) {
-            // Переключение состояния галочки
             selected = !selected;
             if (selected) {
                 selectedMods.add(modId);

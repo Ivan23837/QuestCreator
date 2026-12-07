@@ -34,7 +34,6 @@ neoForge {
     }
 }
 
-// Автоматическая подстановка переменных в neoforge.mods.toml
 tasks.named('processResources', ProcessResources).configure {
     var replaceProperties = [
             minecraft_version      : "1.21.1",
@@ -47,7 +46,7 @@ tasks.named('processResources', ProcessResources).configure {
             mod_license            : "MIT",
             mod_version            : "1.0.0",
             mod_authors            : "YourName",
-            mod_description        : "Creates FTB Quests from mod items and entities."
+            mod_description        : "Автоматический генератор квестов для FTB Quests из выбранных модов.\nСоздает задачи на предметы и мобов, выстраивая пирамиды зависимостей крафта."
     ]
     
     inputs.properties replaceProperties

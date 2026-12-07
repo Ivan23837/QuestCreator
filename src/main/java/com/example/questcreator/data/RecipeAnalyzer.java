@@ -26,8 +26,7 @@ public class RecipeAnalyzer {
 
         for (RecipeHolder<?> holder : recipeManager.getRecipes()) {
             Recipe<?> recipe = holder.value();
-            ItemStack resultStack = recipe.getResultItem(
-                    Minecraft.getInstance().level.registryAccess());
+            ItemStack resultStack = recipe.getResultItem(Minecraft.getInstance().level.registryAccess());
             if (resultStack.isEmpty()) continue;
 
             Item result = resultStack.getItem();

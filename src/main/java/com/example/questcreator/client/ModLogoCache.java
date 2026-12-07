@@ -35,7 +35,6 @@ public final class ModLogoCache {
             if (logoFile.isEmpty() || logoFile.get().isEmpty()) return;
 
             try {
-                // Прямое чтение файла из .jar мода
                 Path logoPath = modInfo.getOwningFile().getFile().findResource(logoFile.get());
                 try (InputStream is = Files.newInputStream(logoPath)) {
                     NativeImage image = NativeImage.read(is);
@@ -44,8 +43,7 @@ public final class ModLogoCache {
                         throw new java.io.IOException("Logo is not square: " + logoFile.get());
                     }
                     String safeId = modId.toLowerCase().replaceAll("[^a-z0-9_]", "_");
-                    ResourceLocation loc = ResourceLocation.fromNamespaceAndPath(
-                            "questcreator", "mod_logo/" + safeId);
+                    ResourceLocation loc = ResourceLocation.fromNamespaceAndPath("questcreator", "mod_logo/" + safeId);
                     mc.getTextureManager().register(loc, new DynamicTexture(image));
                     LOGOS.put(modId, loc);
                 }

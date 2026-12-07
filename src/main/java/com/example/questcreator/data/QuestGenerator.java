@@ -13,30 +13,29 @@ public class QuestGenerator {
     public static void generate(String chapterName, Set<String> selectedMods, int mode,
                                 boolean dependencies, RecipeAnalyzer.AnalysisResult analysis) {
         List<QuestEntry> quests = new ArrayList<>();
-        boolean doPyramid = (mode == 4) && dependencies;
+        boolean doPyramid = (mode == 3);
 
-        // ---------- Предметы (режимы 1, 3, 4) ----------
+        // ---------- Предметы (режимы 1, 3) ----------
         if (mode != 2) {
             if (doPyramid) {
                 for (Item root : analysis.roots) {
-                    addItemQuest(root, null, quests, true, analysis, new HashSet<>());
+                    addItemQuest(root, null, quests, true, analysis, new HashSet<>(), 0);
                 }
-                // Остатки, не попавшие ни в одну пирамиду
                 Set<Item> covered = new HashSet<>();
                 for (QuestEntry q : quests) if (q.item != null) covered.add(q.item);
                 for (Item item : analysis.allItems) {
                     if (!covered.contains(item)) {
-                        addItemQuest(item, null, quests, false, analysis, new HashSet<>());
+                        addItemQuest(item, null, quests, true, analysis, new HashSet<>(), 0);
                     }
                 }
             } else {
                 for (Item item : analysis.allItems) {
-                    addItemQuest(item, null, quests, false, analysis, new HashSet<>());
+                    addItemQuest(item, null, quests, false, analysis, new HashSet<>(), 0);
                 }
             }
         }
 
-        // ---------- Мобы (режимы 2, 3, 4) ----------
+        // ---------- Мобы (режимы 2, 3) ----------
         if (mode >= 2) {
             for (ResourceLocation entityId : BuiltInRegistries.ENTITY_TYPE.keySet()) {
                 if (entityId.getNamespace().equals("minecraft")) continue;
@@ -104,20 +103,28 @@ public class QuestGenerator {
 
     private static void addItemQuest(Item item, QuestEntry parent, List<QuestEntry> quests,
                                      boolean withDeps, RecipeAnalyzer.AnalysisResult analysis,
-                                     Set<Item> visited) {
-        if (!visited.add(item)) return; // защита от циклов в графе крафта
+                                     Set<Item> visited, int depth) {
+        if (!visited.add(item)) return;
 
         QuestEntry q = new QuestEntry();
         q.type = "item";
         q.target = BuiltInRegistries.ITEM.getKey(item).toString();
         q.item = item;
-        if (withDeps && parent != null) q.dependencies.add(parent.id);
+        
+        if (withDeps && parent != null) {
+            q.dependencies.add(parent.id);
+        }
+        
+        // Координаты для красивого дерева:
+        // X = порядковый номер * 2.0 (чтобы не накладывались друг на друга)
+        // Y = глубина * -2.0 (чтобы дерево росло вниз)
         q.x = quests.size() * 2.0;
-        q.y = 0;
+        q.y = depth * -2.0;
+        
         quests.add(q);
 
         for (Item child : analysis.children.getOrDefault(item, Collections.emptyList())) {
-            addItemQuest(child, q, quests, withDeps, analysis, visited);
+            addItemQuest(child, q, quests, withDeps, analysis, visited, depth + 1);
         }
     }
 
@@ -126,7 +133,7 @@ public class QuestGenerator {
         q.type = "kill";
         q.target = entityId;
         q.x = quests.size() * 2.0;
-        q.y = 3.0;
+        q.y = 5.0; // Мобы будут располагаться отдельным рядом ниже/выше
         quests.add(q);
     }
 }
