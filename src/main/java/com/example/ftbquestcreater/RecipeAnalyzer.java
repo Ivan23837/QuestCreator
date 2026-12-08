@@ -9,6 +9,7 @@ import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.Level;
 
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -18,17 +19,15 @@ import java.util.Set;
 
 public class RecipeAnalyzer {
 
-    public static Map<Item, Set<Item>> buildDependencyGraph(Level level, List<Item> modItems) {
+    public static Map<Item, Set<Item>> buildDependencyGraph(Level level, List<Item> modItems, boolean includeExternal) {
         Set<Item> modItemSet = new HashSet<>(modItems);
         Map<Item, Set<Item>> graph = new LinkedHashMap<>();
         RecipeManager recipeManager = level.getRecipeManager();
 
-        // Инициализируем граф для всех предметов мода
         for (Item item : modItems) {
             graph.put(item, new LinkedHashSet<>());
         }
 
-        // Перебираем ВСЕ рецепты в игре (это быстрее и безопаснее, чем создавать CraftingInput)
         for (RecipeHolder<?> holder : recipeManager.getRecipes()) {
             if (holder.value().getType() == RecipeType.CRAFTING) {
                 CraftingRecipe recipe = (CraftingRecipe) holder.value();
@@ -37,13 +36,16 @@ public class RecipeAnalyzer {
                 if (result.isEmpty()) continue;
                 Item resultItem = result.getItem();
 
-                // Если результат крафта принадлежит нашему моду
                 if (modItemSet.contains(resultItem)) {
                     for (Ingredient ingredient : recipe.getIngredients()) {
                         for (ItemStack stack : ingredient.getItems()) {
                             Item ingItem = stack.getItem();
-                            // Если ингредиент тоже из этого мода и это не сам предмет
-                            if (modItemSet.contains(ingItem) && ingItem != resultItem) {
+                            if (ingItem == resultItem) continue;
+
+                            if (includeExternal) {
+                                graph.computeIfAbsent(ingItem, k -> new LinkedHashSet<>());
+                                graph.get(resultItem).add(ingItem);
+                            } else if (modItemSet.contains(ingItem)) {
                                 graph.get(resultItem).add(ingItem);
                             }
                         }
@@ -52,6 +54,36 @@ public class RecipeAnalyzer {
             }
         }
         return graph;
+    }
+
+    /**
+     * Для заданных предметов собирает всех родителей из крафтов (ингредиенты рецептов,
+     * дающих этот предмет), независимо от мода. Используется для галочки
+     * «включать внешние зависимости» в режимах мобов/всё.
+     */
+    public static Map<Item, Set<Item>> buildIngredientMap(Level level, Collection<Item> targets) {
+        Set<Item> targetSet = new HashSet<>(targets);
+        Map<Item, Set<Item>> map = new LinkedHashMap<>();
+        for (Item t : targetSet) map.put(t, new LinkedHashSet<>());
+
+        for (RecipeHolder<?> holder : level.getRecipeManager().getRecipes()) {
+            if (holder.value().getType() != RecipeType.CRAFTING) continue;
+            CraftingRecipe recipe = (CraftingRecipe) holder.value();
+            ItemStack result = recipe.getResultItem(level.registryAccess());
+            if (result.isEmpty()) continue;
+            Item resultItem = result.getItem();
+            if (!targetSet.contains(resultItem)) continue;
+
+            for (Ingredient ingredient : recipe.getIngredients()) {
+                for (ItemStack stack : ingredient.getItems()) {
+                    Item ingItem = stack.getItem();
+                    if (ingItem != resultItem) {
+                        map.get(resultItem).add(ingItem);
+                    }
+                }
+            }
+        }
+        return map;
     }
 
     public static boolean haveSameRecipeShape(Item a, Item b) {

@@ -47,7 +47,7 @@ public class QuestCreatorCommand {
         }
         try {
             int count = QuestGenerator.generate(source.getServer(), modId + " Quests",
-                    java.util.List.of(modId), withDeps);
+                    java.util.List.of(modId), withDeps, false);
             source.sendSuccess(() -> Component.literal("Создано квестов: " + count + " для мода " + modId), false);
             return 1;
         } catch (Exception e) {

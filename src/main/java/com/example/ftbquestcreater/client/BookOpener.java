@@ -7,7 +7,6 @@ import net.minecraft.client.Minecraft;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
-/** Открывает книгу FTB Quests, tolerantly к разным версиям API. */
 public class BookOpener {
 
     public static void open() {

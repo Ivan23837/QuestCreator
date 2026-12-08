@@ -5,7 +5,7 @@ forgejunitdev
 --assetIndex
 asset-index
 --assetsDir
-C:\Users\User\.gradle\caches\minecraft\assets
+C:\Users\Skaijin\.gradle\caches\minecraft\assets
 --gameDir
 .
 --fml.fmlVersion

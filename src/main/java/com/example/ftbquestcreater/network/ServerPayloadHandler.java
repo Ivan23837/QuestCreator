@@ -16,8 +16,17 @@ public class ServerPayloadHandler {
                 return;
             }
             try {
-                int count = QuestGenerator.generate(player.getServer(), payload.chapterTitle(),
-                        payload.modIds(), payload.withDependencies());
+                int count;
+                switch (payload.mode()) {
+                    case MOBS -> count = QuestGenerator.generateMobs(player.getServer(),
+                            payload.chapterTitle(), payload.modIds(), payload.includeExternal());
+                    case ALL -> count = QuestGenerator.generateAll(player.getServer(),
+                            payload.chapterTitle(), payload.modIds(), payload.includeExternal());
+                    case ITEMS_WITH_DEPS -> count = QuestGenerator.generate(player.getServer(),
+                            payload.chapterTitle(), payload.modIds(), true, payload.includeExternal());
+                    default -> count = QuestGenerator.generate(player.getServer(),
+                            payload.chapterTitle(), payload.modIds(), false, false);
+                }
                 PacketDistributor.sendToPlayer(player, new QuestGenerationResultPayload(true,
                         "Квесты созданы: " + count + " шт. Глава: " + payload.chapterTitle()));
             } catch (Exception e) {

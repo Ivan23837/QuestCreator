@@ -9,8 +9,15 @@ import net.minecraft.resources.ResourceLocation;
 
 import java.util.List;
 
-public record GenerateQuestsPayload(String chapterTitle, boolean withDependencies, List<String> modIds)
+public record GenerateQuestsPayload(String chapterTitle, GenerationMode mode, boolean includeExternal, List<String> modIds)
         implements CustomPacketPayload {
+
+    public enum GenerationMode {
+        ITEMS,
+        ITEMS_WITH_DEPS,
+        MOBS,
+        ALL
+    }
 
     public static final Type<GenerateQuestsPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(FtbquestcreaterMod.MOD_ID, "generate_quests"));
@@ -18,7 +25,9 @@ public record GenerateQuestsPayload(String chapterTitle, boolean withDependencie
     public static final StreamCodec<RegistryFriendlyByteBuf, GenerateQuestsPayload> STREAM_CODEC =
             StreamCodec.composite(
                     ByteBufCodecs.STRING_UTF8, GenerateQuestsPayload::chapterTitle,
-                    ByteBufCodecs.BOOL, GenerateQuestsPayload::withDependencies,
+                    ByteBufCodecs.STRING_UTF8.map(GenerationMode::valueOf, GenerationMode::name),
+                    GenerateQuestsPayload::mode,
+                    ByteBufCodecs.BOOL, GenerateQuestsPayload::includeExternal,
                     ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()), GenerateQuestsPayload::modIds,
                     GenerateQuestsPayload::new);
 
