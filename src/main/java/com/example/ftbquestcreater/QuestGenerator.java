@@ -4,27 +4,38 @@ import dev.ftb.mods.ftblibrary.util.NetworkHelper;
 import dev.ftb.mods.ftbquests.net.SyncQuestsMessage;
 import dev.ftb.mods.ftbquests.quest.Chapter;
 import dev.ftb.mods.ftbquests.quest.Quest;
-import dev.ftb.mods.ftbquests.quest.QuestObjectBase;
 import dev.ftb.mods.ftbquests.quest.ServerQuestFile;
 import dev.ftb.mods.ftbquests.quest.task.ItemTask;
-import net.minecraft.core.HolderLookup;
-import net.minecraft.nbt.CompoundTag;
+import dev.ftb.mods.ftbquests.quest.translation.TranslationKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.stream.Stream;
 
 public class QuestGenerator {
+
+    private static final double SPACING = 2.0D;
+    private static final double GRID_GAP = 4.0D; // зазор между блоком одиночек и пирамидой
 
     /** @return количество созданных квестов */
     public static int generate(MinecraftServer server, String chapterTitle,
                                List<String> modIds, boolean withDependencies) {
         ServerQuestFile file = ServerQuestFile.INSTANCE;
         if (file == null) throw new IllegalStateException("FTB Quests: серверный файл квестов не загружен.");
+
+        try {
+            Path folder = file.getFolder();
+            Files.createDirectories(folder.resolve("chapters"));
+            Files.createDirectories(folder.resolve("lang"));
+        } catch (Exception e) {
+            throw new IllegalStateException("Не удалось создать папки квестов: " + e.getMessage(), e);
+        }
 
         LinkedHashSet<Item> itemSet = new LinkedHashSet<>();
         for (String modId : modIds) itemSet.addAll(ModScanner.getItemsForMod(modId));
@@ -34,46 +45,81 @@ public class QuestGenerator {
         Map<Item, Set<Item>> graph = withDependencies
                 ? RecipeAnalyzer.buildDependencyGraph(server.overworld(), items)
                 : Collections.emptyMap();
-        List<Item> ordered = withDependencies ? topologicalSort(items, graph) : items;
 
-        Map<Item, Integer> depth = new HashMap<>();
-        if (withDependencies) {
-            for (Item item : ordered) {
+        // Раскладка и порядок создания
+        List<Item> allOrdered;
+        Map<Item, double[]> pos = new HashMap<>();
+
+        if (!withDependencies) {
+            // Режим "все предметы": простая сетка 8 в ряд
+            allOrdered = items;
+            int i = 0;
+            for (Item it : items) {
+                pos.put(it, new double[]{(i % 8) * SPACING, (i / 8) * SPACING});
+                i++;
+            }
+        } else {
+            // Кто на кого влияет: dependents = те, от которых что-то крафтится
+            Set<Item> dependents = new HashSet<>();
+            for (Item it : items)
+                for (Item dep : graph.getOrDefault(it, Collections.emptySet()))
+                    dependents.add(dep);
+
+            // Одиночки: ни зависимостей, ни последователей -> отдельный блок слева
+            List<Item> isolated = new ArrayList<>();
+            List<Item> connected = new ArrayList<>();
+            for (Item it : items) {
+                if (graph.getOrDefault(it, Collections.emptySet()).isEmpty() && !dependents.contains(it))
+                    isolated.add(it);
+                else connected.add(it);
+            }
+
+            // Блок одиночек слева: сетка 8 в ряд
+            int gi = 0;
+            for (Item it : isolated) {
+                pos.put(it, new double[]{(gi % 8) * SPACING, (gi / 8) * SPACING});
+                gi++;
+            }
+
+            // Пирамида справа от блока одиночек
+            double pyramidOffsetX = isolated.isEmpty() ? 0.0D : (8 * SPACING + GRID_GAP);
+            List<Item> orderedConnected = topologicalSort(connected, graph);
+
+            Map<Item, Integer> depth = new HashMap<>();
+            for (Item item : orderedConnected) {
                 int d = 0;
                 for (Item dep : graph.getOrDefault(item, Collections.emptySet()))
                     d = Math.max(d, depth.getOrDefault(dep, 0) + 1);
                 depth.put(item, d);
             }
-        }
-        Map<Integer, Integer> columnPerDepth = new HashMap<>();
+            Map<Integer, Integer> columnPerDepth = new HashMap<>();
+            for (Item item : orderedConnected) {
+                int d = depth.get(item);
+                int col = columnPerDepth.merge(d, 1, Integer::sum) - 1;
+                pos.put(item, new double[]{pyramidOffsetX + col * SPACING, d * SPACING});
+            }
 
-        HolderLookup.Provider registries = server.registryAccess();
+            allOrdered = new ArrayList<>(isolated);
+            allOrdered.addAll(orderedConnected);
+        }
+
         String title = (chapterTitle == null || chapterTitle.isBlank()) ? "Generated Quests" : chapterTitle.trim();
         String filename = sanitizeFilename(title);
 
+        // Глава: только имя из GUI (во все локали). Иконку НЕ задаём.
         Chapter chapter = new Chapter(file.newID(), file, file.getDefaultChapterGroup(), filename);
-        applyIcon(chapter, new ItemStack(items.get(0)), registries, filename);
-        chapter.setRawTitle(title);
         chapter.onCreated();
+        writeChapterTitle(file, chapter, title, server);
 
         Map<Item, Quest> itemToQuest = new HashMap<>();
-        int index = 0;
-        for (Item item : ordered) {
+        for (Item item : allOrdered) {
             Quest quest = new Quest(file.newID(), chapter);
-            applyIcon(quest, new ItemStack(item), registries, null);
-            quest.setRawTitle(new ItemStack(item).getHoverName().getString());
+            // Иконку и название квеста НЕ задаём — FTB возьмёт их из задач.
             quest.onCreated();
 
-            if (withDependencies) {
-                int d = depth.get(item);
-                int col = columnPerDepth.merge(d, 1, Integer::sum) - 1;
-                quest.setX(col * 2.0D);
-                quest.setY(d * 2.0D);
-            } else {
-                quest.setX((index % 8) * 2.0D);
-                quest.setY((index / 8) * 2.0D);
-            }
-            index++;
+            double[] c = pos.get(item);
+            quest.setX(c[0]);
+            quest.setY(c[1]);
 
             ItemTask task = new ItemTask(file.newID(), quest);
             task.setStackAndCount(new ItemStack(item), 1);
@@ -82,7 +128,7 @@ public class QuestGenerator {
         }
 
         if (withDependencies) {
-            for (Item item : ordered) {
+            for (Item item : allOrdered) {
                 Quest quest = itemToQuest.get(item);
                 for (Item dep : graph.getOrDefault(item, Collections.emptySet())) {
                     Quest depQuest = itemToQuest.get(dep);
@@ -91,38 +137,47 @@ public class QuestGenerator {
             }
         }
 
-        // Перезагрузка файла квестов (аналог /ftbquests reload) + пересборка ID-карты
-        try {
-            Path folder = file.getFolder();
-            Files.createDirectories(folder.resolve("chapters"));
-            Files.createDirectories(folder.resolve("lang"));
-        } catch (Exception e) {
-            throw new IllegalStateException("Не удалось создать папки квестов: " + e.getMessage(), e);
-        }
+        // Перезагрузка файла квестов (аналог reload) + пересборка ID-карты
         file.markDirty();
         file.saveNow();
         file.load();
         file.refreshGui();
 
+        // Синхронизация с онлайн-игроками
         NetworkHelper.sendToAll(server, new SyncQuestsMessage(file));
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             file.getTranslationManager().sendTranslationsToPlayer(player);
         }
-        return ordered.size();
+        return allOrdered.size();
+    }
+
+    /** Пишем название главы во все известные локали, чтобы не было красной подсветки в редакторе. */
+    private static void writeChapterTitle(ServerQuestFile file, Chapter chapter, String title, MinecraftServer server) {
+        Set<String> locales = new LinkedHashSet<>();
+        locales.add("en_us");
+        locales.add(file.getFallbackLocale());
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            locales.add(p.clientInformation().language());
+        }
+        Path langDir = file.getFolder().resolve("lang");
+        if (Files.isDirectory(langDir)) {
+            try (Stream<Path> s = Files.list(langDir)) {
+                s.forEach(p -> {
+                    String n = p.getFileName().toString();
+                    if (n.endsWith(".snbt")) locales.add(n.substring(0, n.length() - 5));
+                });
+            } catch (IOException ignored) {
+            }
+        }
+        for (String locale : locales) {
+            file.getTranslationManager().addTranslation(chapter, locale, TranslationKey.TITLE, title);
+        }
     }
 
     private static String sanitizeFilename(String name) {
         String s = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]+", "_")
                 .replaceAll("_+", "_").replaceAll("^_|_$", "");
         return s.isEmpty() ? "generated_chapter" : s;
-    }
-
-    private static void applyIcon(QuestObjectBase object, ItemStack stack,
-                                  HolderLookup.Provider registries, String filename) {
-        CompoundTag tag = new CompoundTag();
-        tag.put("icon", stack.save(registries));
-        if (filename != null) tag.putString("filename", filename);
-        object.readData(tag, registries);
     }
 
     private static List<Item> topologicalSort(List<Item> nodes, Map<Item, Set<Item>> graph) {
