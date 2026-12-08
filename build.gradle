@@ -1,61 +1,49 @@
 plugins {
     id 'java'
-    id 'net.neoforged.moddev' version '2.0.141'
+    id 'eclipse'
+    id 'idea'
+    id 'net.neoforged.gradle.userdev' version '7.1.38'
 }
 
 version = '1.0.0'
-group = 'com.example.questcreator'
-base {
-    archivesName = 'questcreator'
-}
+group = 'com.example.ftbquestcreater'
+base.archivesName = 'ftbquestcreater'
 
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+runs {
+    client {
+        workingDirectory project.file('run')
+        systemProperty 'neoforge.enabledGameTestNamespaces', 'ftbquestcreater'
+    }
+    server {
+        workingDirectory project.file('run')
+        systemProperty 'neoforge.enabledGameTestNamespaces', 'ftbquestcreater'
     }
 }
 
-neoForge {
-    version = '21.1.265'
-    
-    // Подключаем Access Transformer
-    accessTransformers.from 'src/main/resources/META-INF/accesstransformer.cfg'
+sourceSets.main.resources { srcDir 'src/generated/resources' }
 
-    runs {
-        client {
-            client()
-        }
-        server {
-            server()
-        }
-    }
-
-    mods {
-        questcreator {
-            sourceSet sourceSets.main
-        }
-    }
+repositories {
+    maven { name = 'NeoForged'; url = 'https://maven.neoforged.net/releases' }
+    maven { url "https://maven.ftb.dev/releases" }
+    maven { url "https://maven.architectury.dev/" }
 }
 
-// Автоматическая подстановка переменных в neoforge.mods.toml
-tasks.named('processResources', ProcessResources).configure {
-    var replaceProperties = [
-            minecraft_version      : "1.21.1",
-            minecraft_version_range: "[1.21.1, 1.22)",
-            neo_version            : "21.1.265",
-            neo_version_range      : "[21.1.0,)",
-            loader_version_range   : "[4,)",
-            mod_id                 : "questcreator",
-            mod_name               : "Quest Creator",
-            mod_license            : "MIT",
-            mod_version            : "1.0.0",
-            mod_authors            : "YourName",
-            mod_description        : "Автоматический генератор квестов для FTB Quests из выбранных модов.\nСоздает задачи на предметы и мобов, выстраивая пирамиды зависимостей крафта."
-    ]
-    
-    inputs.properties replaceProperties
+dependencies {
+    implementation 'net.neoforged:neoforge:21.1.265'
 
-    filesMatching(['META-INF/neoforge.mods.toml']) {
-        expand replaceProperties
+    compileOnly "dev.ftb.mods:ftb-library-neoforge:2101.1.32"
+    compileOnly "dev.ftb.mods:ftb-quests-neoforge:2101.1.27"
+    compileOnly "dev.ftb.mods:ftb-filter-system-neoforge:21.1.4"
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+processResources {
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand 'version': project.version
     }
 }
